@@ -2495,6 +2495,15 @@ end tell'''],
                     with self._run_lock:
                         self._active_processes[run_id] = proc
                         self._spawning_runs.discard(run_id)
+                        # stop() lists processes once; a child registered after
+                        # that list would run unterminated while shutdown waits.
+                        stopped_before_registration = (
+                            self._stop.is_set() and run_id not in self._shutdown_terminated
+                        )
+                        if stopped_before_registration:
+                            self._shutdown_terminated.add(run_id)
+                    if stopped_before_registration:
+                        self._terminate_process(proc)
                     self.state.update_active_run_pid(
                         run_id, proc.pid, self._pid_start_time(proc.pid)
                     )

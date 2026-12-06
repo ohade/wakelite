@@ -650,6 +650,62 @@ class DaemonTimerTests(unittest.TestCase):
             ds = svc.state.get_daemon_state(timer_id)
             self.assertEqual(ds.current_backoff_seconds, 0)
 
+    def test_stop_terminates_a_child_spawned_after_its_process_snapshot(self):
+        """A run recorded as started but not yet spawned when stop() looks is still stopped.
+
+        create_run marks the run "started" before Popen. A stop() that lists the
+        active processes inside that gap used to miss the child, which then ran
+        to completion while shutdown waited on it.
+        """
+        import threading
+
+        with tempfile.TemporaryDirectory() as td:
+            WakeLiteService = _bootstrap(td)
+            svc = WakeLiteService(tick_seconds=15)
+            timer = svc.timer_store.create_timer({
+                "name": "daemon-spawn-gap",
+                "comment": "Daemon whose spawn is held until stop() has listed processes",
+                "enabled": True,
+                "timer_type": "daemon",
+                "recurrence": {"frequency": "interval", "every": "0s"},
+                "execution": {"restart_on_failure": True, "restart_delay_seconds": 1},
+                "command": {"mode": "shell", "shell": "sleep 30"},
+            })
+            timer_id = timer["id"]
+
+            spawn_gate = threading.Event()
+            svc._await_network_for_boot = lambda _timer_id, _reason: spawn_gate.wait(10)
+            snapshot_taken = threading.Event()
+            executor_shutdown = svc._executor.shutdown
+
+            def shutdown_after_snapshot(*args, **kwargs):
+                snapshot_taken.set()
+                return executor_shutdown(*args, **kwargs)
+
+            svc._executor.shutdown = shutdown_after_snapshot
+
+            def kill_leftovers():
+                for proc in list(svc._active_processes.values()):
+                    proc.kill()
+
+            self.addCleanup(kill_leftovers)
+
+            svc.start()
+            for _ in range(60):
+                runs = svc.list_runs(limit=5, timer_id=timer_id)
+                if runs and runs[0]["status"] == "started":
+                    break
+                time.sleep(0.1)
+            stopper = threading.Thread(target=svc.stop)
+            stopper.start()
+            self.assertTrue(snapshot_taken.wait(10), "stop() never listed the active processes")
+            spawn_gate.set()
+            stopper.join(timeout=15)
+
+            self.assertFalse(stopper.is_alive(), "stop() waited for a child it never terminated")
+            runs = svc.list_runs(limit=5, timer_id=timer_id)
+            self.assertEqual(runs[0]["status"], "shutdown")
+
 
 class ParallelExecutionTests(unittest.TestCase):
     def test_two_interval_timers_run_concurrently(self):
