@@ -418,6 +418,35 @@ class IntervalTimerTests(unittest.TestCase):
             # Should fire once (no catchup), not 6 times
             self.assertEqual(len(lines), 1, f"Expected 1 fire (no catchup), got {len(lines)}")
 
+    def _windowed_fire_count(self, td: str, now: datetime) -> int:
+        WakeLiteService = _bootstrap(td)
+        svc = WakeLiteService(tick_seconds=15)
+        timer = svc.timer_store.create_timer({
+            "name": "windowed",
+            "comment": "Every 3m between 07:00 and 09:45",
+            "enabled": True,
+            "recurrence": {"frequency": "interval", "every": "3m",
+                           "active_hours": {"start": "07:00", "end": "09:45"}},
+            "command": {"mode": "shell", "shell": "true"},
+        })
+        with patch.object(svc, "_enqueue_or_spawn") as spawn:
+            svc._process_interval_due(now)
+        fired = svc.state.get_meta(f"interval.last_fired.{timer['id']}")
+        self.assertEqual(fired is not None, spawn.call_count == 1)
+        return spawn.call_count
+
+    def test_windowed_interval_created_after_window_does_not_fire(self):
+        """A windowed timer stays silent outside its window, even with today's slots unfired."""
+        with tempfile.TemporaryDirectory() as td:
+            now = datetime(2026, 12, 6, 17, 33)
+            self.assertEqual(self._windowed_fire_count(td, now), 0)
+
+    def test_windowed_interval_missed_slot_fires_inside_window(self):
+        """A slot missed earlier in the window still fires while the window is open."""
+        with tempfile.TemporaryDirectory() as td:
+            now = datetime(2026, 12, 7, 8, 1)
+            self.assertEqual(self._windowed_fire_count(td, now), 1)
+
 
 class DaemonTimerTests(unittest.TestCase):
     def test_process_daemons_clears_ghost_run_with_correct_finish_run_signature(self):

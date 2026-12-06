@@ -2746,6 +2746,10 @@ end tell'''],
 
             # Windowed interval: fire based on fixed daily schedule
             if recurrence.active_hours_start:
+                # After the window closes, unfired slots wait for the next day's start.
+                window_end = recurrence.active_hours_end
+                if window_end and now > datetime.combine(now.date(), window_end):
+                    continue
                 today_fires = interval_window_occurrences(recurrence, now.date())
                 should_fire = False
                 for fire_time in today_fires:
