@@ -1420,6 +1420,25 @@ class WaitingStatusTests(unittest.TestCase):
             completed = svc.state.count_completed_runs(timer["id"])
             self.assertEqual(completed, 0)
 
+    def _success_notice_titles(self, shell: str):
+        with tempfile.TemporaryDirectory() as td:
+            WakeLiteService = _bootstrap(td)
+            svc = WakeLiteService(tick_seconds=1)
+            spec = _basic_timer("notify-on-success", shell)
+            spec["notifications"] = {"onSuccess": True, "onFailure": True}
+            timer = svc.timer_store.create_timer(spec)
+            svc._schedule_occurrence(timer, "2026-03-02T10:00:00", is_catchup=False, queued_reason=None)
+            time.sleep(1.5)
+            return [c.args[0] for c in svc.notifier.notify.call_args_list if c.args[0] == "WakeLite success"]
+
+    def test_waiting_run_sends_no_success_notice(self):
+        # A poller that exits 75 every interval is still waiting; announcing
+        # "success ... completed" on each poll is a false completion signal.
+        self.assertEqual(self._success_notice_titles("exit 75"), [])
+
+    def test_success_run_sends_success_notice(self):
+        self.assertEqual(self._success_notice_titles("exit 0"), ["WakeLite success"])
+
 
 def _callback_timer(name: str, shell: str = "echo callback-ok", pane_id: int = 42, session_id: str = "sess-123"):
     t = _basic_timer(name, shell)

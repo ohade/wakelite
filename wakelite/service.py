@@ -2669,7 +2669,9 @@ end tell'''],
                         slack_thread_ts=slack_thread_ts,
                         slack_activity_enabled=slack_activity_enabled,
                     )
-            if notify_on_success and not recovered:
+            # A wait (exit 75) or an abort is not a completion: announcing
+            # "success" on each poll of a waiting timer is a false signal.
+            if notify_on_success and status == "success" and not recovered:
                 self.notifier.notify(
                     "WakeLite success",
                     f"{timer.get('name', timer_id)} completed at {scheduled_at}",
